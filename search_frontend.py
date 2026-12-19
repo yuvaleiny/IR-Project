@@ -212,13 +212,15 @@ def binary_ranking(index, query):
     return _results(ids[np.argsort(-counts, kind='stable')])
 
 
-def combined_scores(query):
-    """All /search score components for the candidate docs."""
+def combined_scores(query, k1=BM25_K1, b=BM25_B, weights=None):
+    """All /search score components for the candidate docs.
+    Every component is scaled to [0, 1], so the final score is a weighted sum."""
+    weights = weights or WEIGHTS
     terms = tokenize(query)
     n_terms = max(len(set(terms)), 1)
 
     parts = {
-        'body': bm25(INDEXES['body'], terms),
+        'body': bm25(INDEXES['body'], terms, k1=k1, b=b),
         'title': distinct_term_matches(INDEXES['title'], terms),
         'anchor': distinct_term_matches(INDEXES['anchor'], terms),
     }
@@ -236,7 +238,7 @@ def combined_scores(query):
     comps['anchor'] = comps['anchor'] / n_terms
     comps['pagerank'] = np.log1p(_safe_lookup(PAGERANK, all_ids)) / LOG_PR_MAX
     comps['pageviews'] = np.log1p(_safe_lookup(PAGEVIEWS, all_ids)) / LOG_PV_MAX
-    total = sum(WEIGHTS[k] * comps[k] for k in WEIGHTS)
+    total = sum(weights[k] * comps[k] for k in weights)
     return all_ids, total, comps
 
 
@@ -296,6 +298,41 @@ def search_explain():
         row.update({k: round(float(v[i]), 4) for k, v in comps.items()})
         out.append(row)
     return jsonify(out)
+
+
+@app.route("/search_components")
+def search_components():
+    ''' Tuning helper (not part of the graded API). Returns the score components
+        of the candidate documents of a query, so weights can be tuned offline
+        (in Colab) without restarting the server for every combination.
+        Candidates = union of the top K by each component (body, title, anchor)
+        and by the current /search score, so no strong candidate is missed.
+        Optional params: k (default 300), k1 and b (BM25 parameters).
+        Example: /search_components?query=hello+world&k=300&k1=1.2&b=0.75
+    Returns:
+    --------
+        {"components": ["body", "title", ...],
+         "ids": ["12", ...],
+         "values": [[body, title, anchor, pagerank, pageviews], ...]}
+    '''
+    query = request.args.get('query', '')
+    k = int(request.args.get('k', 300))
+    k1 = float(request.args.get('k1', BM25_K1))
+    b = float(request.args.get('b', BM25_B))
+    names = list(WEIGHTS)
+    if len(query) == 0:
+        return jsonify({'components': names, 'ids': [], 'values': []})
+    ids, total, comps = combined_scores(query, k1=k1, b=b)
+    if len(ids) == 0:
+        return jsonify({'components': names, 'ids': [], 'values': []})
+    keep = set(_top(ids, total, k).tolist())
+    for name in ('body', 'title', 'anchor'):
+        keep.update(_top(ids, comps[name], k).tolist())
+    keep = np.array(sorted(keep))
+    values = np.stack([comps[n][keep] for n in names], axis=1).round(5)
+    return jsonify({'components': names,
+                    'ids': [str(int(i)) for i in ids[keep]],
+                    'values': values.tolist()})
 
 
 @app.route("/search_body")
