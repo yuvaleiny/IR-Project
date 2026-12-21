@@ -34,7 +34,7 @@ Only `/search` uses stemming, the other ones use the staff tokenizer like the in
 
 1. Tokenize the query with the staff tokenizer and remove stopwords
 2. Body: BM25 with k1=1.5 and b=0.25. Half the score comes from the stemmed index and half from the normal one
-3. Title: idf of each query word that's in the title, times 0.25
+3. Title: idf of each query word that's in the title (using the stemmed title index), times 0.25
 4. Anchor: idf * log(1 + tf) for each query word in links to the article, times 0.1
 5. The top 1000 articles also get log(1 + page views)
 6. Return the 100 with the highest score
@@ -49,7 +49,7 @@ Everything is in the bucket `gs://ir207434226`:
 
 - `postings_gcp` - body without stemming (from assignment 3)
 - `postings_body_stem` - body with stemming
-- `postings_title`, `postings_title_stem` - titles, with and without stemming
+- `postings_title`, `postings_title_stem` - titles, without and with stemming
 - `postings_anchor` - anchor text
 - `titles`, `doc_stats` - titles, doc lengths and norms
 - `pagerank`, `pageviews`
